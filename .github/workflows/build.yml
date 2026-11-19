@@ -1,0 +1,69 @@
+name: Build Wave app
+
+# Run from GitHub: Actions tab → "Build Wave app" → Run workflow.
+# Needs one repository secret: EXPO_TOKEN (expo.dev → Account settings → Access tokens).
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Which phones"
+        type: choice
+        options: [android, ios, all]
+        default: android
+      profile:
+        description: "preview = test build to install directly; production = for the app stores"
+        type: choice
+        options: [preview, production]
+        default: preview
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check the Expo token is set
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Add your Expo access token as a repository secret named EXPO_TOKEN (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      # Brings every package up to the current Expo version so the app builds
+      # with the latest iOS and Android tools. Saved back to the repo.
+      - name: Update to the current Expo version
+        run: |
+          npm install --no-audit --no-fund
+          npm install expo@latest --no-audit --no-fund
+          npx expo install --fix
+
+      - name: Link the Expo project (first run only)
+        run: |
+          if ! node -e "process.exit(require('./app.json').expo.extra?.eas?.projectId ? 0 : 1)"; then
+            eas init --non-interactive --force
+          fi
+
+      - name: Save changes back to the repository
+        run: |
+          git config user.name "wave-build"
+          git config user.email "wave-build@users.noreply.github.com"
+          git add package.json package-lock.json app.json
+          git diff --cached --quiet || (git commit -m "Update Expo packages and project link" && git push)
+
+      - name: Start the cloud build
+        run: eas build --platform ${{ inputs.platform }} --profile ${{ inputs.profile }} --non-interactive --no-wait

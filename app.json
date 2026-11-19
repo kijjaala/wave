@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Wave",
+    "slug": "wave-app",
+    "scheme": "wave",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#f5eff4",
+    "ios": {
+      "bundleIdentifier": "com.awesome94.wave",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Wave uses your front camera for tonight's selfie, which only your matches see, and your back camera to scan a venue's QR code.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.awesome94.wave",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#b4235a"
+      },
+      "permissions": ["CAMERA"],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Wave uses your front camera for tonight's selfie, which only your matches see, and your back camera to scan a venue's QR code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#b4235a"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {}
+    }
+  }
+}
