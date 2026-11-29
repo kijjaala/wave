@@ -94,7 +94,7 @@ export function ErrorText({ children }) {
 
 export function Brand({ size = 22 }) {
   const t = useTheme();
-  return <Text style={{ color: t.accent, fontSize: size, ...FONT.display }}>✋ Wave</Text>;
+  return <Text style={{ color: t.accent, fontSize: size, ...FONT.display }}>👋 Wave</Text>;
 }
 
 const s = StyleSheet.create({
