@@ -3,18 +3,9 @@ import { View, Text, Image, Pressable, StyleSheet, Alert, RefreshControl } from 
 import { useTheme } from "../theme";
 import { Btn, Field, Tag, Badge, Avatar, Brand, FONT } from "../ui";
 import { MAX_MATCHES } from "../room";
+import { startersFor, sharedInterests } from "../interests";
 import Screen from "./Screen";
 
-const ICEBREAK = {
-  "Dance": "Ask what song would get them on the floor right now.",
-  "Drinks": "Ask what they're drinking and whether you should order the same.",
-  "Dinner date": "Ask what's the best thing on the menu here.",
-  "Watch the game": "Ask who they're backing tonight.",
-  "Networking": "Ask what they're working on these days.",
-  "Dating": "Tell them what made you wave.",
-  "Make friends": "Ask how they ended up here tonight.",
-  "Chat": "Ask how their night is going so far.",
-};
 
 function ago(ts) {
   if (!ts) return "";
@@ -23,7 +14,7 @@ function ago(ts) {
 }
 const nameOf = (p) => (p?.name || "Someone").slice(0, 24);
 
-export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeave, toast }) {
+export default function RoomScreen({ room, snap, profile, venueName, selfie, onLeave, onOpenChat, toast }) {
   const t = useTheme();
   const [where, setWhere] = useState(profile.findme || "");
   const [refreshing, setRefreshing] = useState(false);
@@ -78,7 +69,7 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
     <View style={[s.bar, { backgroundColor: t.bg, borderBottomColor: t.line }]}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Brand size={14} />
-        <Text style={[s.venue, { color: t.ink }]} numberOfLines={1}>{profile.code}</Text>
+        <Text style={[s.venue, { color: t.ink }]} numberOfLines={1}>{venueName}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View style={[s.dot, { backgroundColor: snap.connected ? t.ok : t.muted }]} />
           <Text style={{ color: t.muted, fontSize: 13 }}>
@@ -142,7 +133,7 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
         {!sorted.length ? (
           <View style={s.empty}>
             <Text style={[s.emptyTitle, { color: t.ink }]}>{snap.connected ? "You're the first one here" : "Joining the room…"}</Text>
-            <Text style={{ color: t.muted, fontSize: 15, textAlign: "center" }}>Tell people nearby the code "{profile.code}". Cards show up here the moment they join.</Text>
+            <Text style={{ color: t.muted, fontSize: 15, textAlign: "center" }}>Cards show up here the moment people check in. Tell your friends about Wave.</Text>
           </View>
         ) : null}
         {sorted.map((p) => {
@@ -151,7 +142,12 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
           const th = snap.selfies[id];
           const out = snap.outgoing[id];
           const theyFull = p.full_matches && !theyWaved && !iWaved;
-          const opener = ICEBREAK[(p.vibes || []).find((v) => ICEBREAK[v])] || ICEBREAK.Chat;
+          const mine = profile.interests || [];
+          const theirs = p.interests || [];
+          const common = sharedInterests(mine, theirs);
+          const ordered = [...common, ...theirs.filter((i) => !mine.includes(i))];
+          const starters = startersFor(mine, theirs);
+          const chatMatch = snap.matchByUser?.[id];
           return (
             <View key={id} style={[s.card, { backgroundColor: t.surface, borderColor: match ? t.glow : theyWaved ? t.glow : t.line }, match && { borderWidth: 2 }]}>
               <View style={s.top}>
@@ -166,7 +162,14 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
                 </Pressable>
               </View>
               {p.about ? <Text style={{ color: t.ink, fontSize: 15, lineHeight: 21 }}>{p.about}</Text> : null}
-              {p.vibes?.length ? <View style={s.tags}>{p.vibes.slice(0, 8).map((v) => <Tag key={v} title={v} />)}</View> : null}
+              {ordered.length ? (
+                <View style={s.tags}>
+                  {ordered.slice(0, 7).map((v) => common.includes(v)
+                    ? <View key={v} style={[s.shared, { backgroundColor: t.dark ? "#4a1a30" : "#f7dbe6" }]}><Text style={{ color: t.dark ? "#ffb3cd" : "#8a1342", fontSize: 12, fontWeight: "700" }}>{v}</Text></View>
+                    : <Tag key={v} title={v} />)}
+                </View>
+              ) : null}
+              {common.length && !match ? <Text style={{ color: t.accent, fontSize: 13, fontWeight: "700" }}>{common.length} in common</Text> : null}
 
               {match ? (
                 <View style={[s.reveal, { backgroundColor: t.glowSoft }]}>
@@ -176,7 +179,12 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
                     <Text style={[s.small, { color: t.glow }]}>WHERE TO FIND {name.toUpperCase()}</Text>
                     <Text style={{ color: t.ink, fontSize: 15 }}>{th?.find || `${name} didn't add a note. Look for the face.`}</Text>
                     <Text style={{ color: t.ink, fontSize: 14, fontWeight: "700" }}>Check the face before you say hi.</Text>
-                    <Text style={{ color: t.muted, fontSize: 14 }}>Opener: {opener}</Text>
+                    <Text style={{ color: t.muted, fontSize: 12, fontWeight: "700", marginTop: 4 }}>CONVERSATION STARTERS</Text>
+                    {starters.map((st) => (
+                      <Text key={st.text} style={{ color: t.ink, fontSize: 14, lineHeight: 19 }}>
+                        {st.interest ? <Text style={{ fontWeight: "700", color: st.shared ? t.accent : t.muted }}>{st.shared ? `You both like ${st.interest}: ` : `${name} likes ${st.interest}: `}</Text> : null}{st.text}
+                      </Text>
+                    ))}
                   </View>
                 </View>
               ) : null}
@@ -191,12 +199,13 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
               <View style={s.actions}>
                 {match ? (
                   <>
+                    {chatMatch ? <Btn small kind="ghost" title="Message" onPress={() => onOpenChat(chatMatch)} /> : null}
                     {out !== "accepted" ? (
                       <Btn small title="On my way" disabled={(p.chatting) || out === "waiting" || busyId === id}
                         onPress={() => act(id, () => room.onMyWay(id))} />
                     ) : null}
                     <Btn small kind="danger" title="Not them" onPress={() => notThem(p)} />
-                    <Btn small kind="quiet" title="Unmatch" onPress={() => act(id, () => room.unwave(id))} />
+                    <Btn small kind="quiet" title="Unmatch" onPress={() => act(id, () => room.unmatch(id))} />
                   </>
                 ) : iWaved ? (
                   <Btn small kind="quiet" title="Waved · tap to undo" onPress={() => act(id, () => room.unwave(id))} />
@@ -215,7 +224,6 @@ export default function RoomScreen({ room, snap, profile, selfie, onEdit, onLeav
       </View>
 
       <View style={{ flexDirection: "row", gap: 8 }}>
-        <Btn kind="ghost" small title="Edit my card" onPress={onEdit} />
         <Btn kind="ghost" small title="Leave room" onPress={onLeave} />
       </View>
       <Text style={[s.foot, { color: t.muted, borderTopColor: t.line }]}>
@@ -241,6 +249,7 @@ const s = StyleSheet.create({
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
   name: { fontSize: 19, fontWeight: "700" },
   tags: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  shared: { borderRadius: 999, paddingVertical: 3, paddingHorizontal: 10 },
   reveal: { borderRadius: 14, padding: 12, flexDirection: "row", gap: 12, alignItems: "flex-start" },
   face: { width: 112, height: 112, borderRadius: 16 },
   small: { fontSize: 11, fontWeight: "700", letterSpacing: 0.8 },

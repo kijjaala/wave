@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import { View, Text, ActivityIndicator, AppState, StyleSheet } from "react-native";
+import { View, Text, ActivityIndicator, AppState, Pressable, StyleSheet } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { sb } from "./src/supabase";
 import { isConfigured } from "./src/config";
@@ -9,12 +9,17 @@ import { useTheme } from "./src/theme";
 import { Btn, Brand, FONT } from "./src/ui";
 import { registerForPush, forgetPushToken } from "./src/push";
 import { Room, newSessionId } from "./src/room";
+import { listMatches, lastMessages, watchChats, otherId } from "./src/chat";
 import SignIn from "./src/screens/SignIn";
-import Join from "./src/screens/Join";
+import Profile from "./src/screens/Profile";
+import Hotspots from "./src/screens/Hotspots";
+import HotspotDetail from "./src/screens/HotspotDetail";
 import RoomScreen from "./src/screens/RoomScreen";
+import Chats from "./src/screens/Chats";
+import ChatScreen from "./src/screens/ChatScreen";
 import Screen from "./src/screens/Screen";
 
-const PROFILE_KEY = "wave.profile";
+const SEEN_KEY = "wave.chatSeen";
 
 function Toast({ text }) {
   const t = useTheme();
@@ -40,19 +45,54 @@ function Message({ title, body, action }) {
   );
 }
 
+const TABS = [["hotspots", "Hotspots", "◎"], ["room", "My room", "◉"], ["chats", "Chats", "✉"], ["profile", "Profile", "●"]];
+
+function TabBar({ tab, setTab, badge, inRoom }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[s.tabs, { backgroundColor: t.surface, borderTopColor: t.line, paddingBottom: Math.max(insets.bottom, 10) }]} accessibilityRole="tablist">
+      {TABS.map(([key, label, icon]) => {
+        const on = tab === key;
+        const dot = (key === "chats" && badge) || (key === "room" && inRoom);
+        return (
+          <Pressable key={key} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: on }}
+            accessibilityLabel={label + (key === "chats" && badge ? ", new messages" : "")} style={s.tab}>
+            <View>
+              <Text style={{ color: on ? t.accent : t.muted, fontSize: 20, textAlign: "center" }}>{icon}</Text>
+              {dot ? <View style={[s.badge, { backgroundColor: key === "room" ? t.ok : t.accent, borderColor: t.surface }]} /> : null}
+            </View>
+            <Text style={{ color: on ? t.accent : t.muted, fontSize: 12, fontWeight: on ? "700" : "600" }}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 function Main() {
   const t = useTheme();
   const [session, setSession] = useState(undefined); // undefined = loading
   const [banned, setBanned] = useState(false);
-  const [profile, setProfile] = useState({ code: "", name: "", about: "", vibes: ["Chat"], findme: "" });
+  const [profile, setProfile] = useState(undefined); // undefined = loading, null = needs setup
+  const [tab, setTab] = useState("hotspots");
+  const [spot, setSpot] = useState(null);             // hotspot being viewed
+  const [venue, setVenue] = useState(null);           // { id, name } of the room I'm in
   const [selfie, setSelfie] = useState("");
   const [snap, setSnap] = useState(null);
-  const [mode, setMode] = useState("join"); // join | room | edit
   const [joining, setJoining] = useState(false);
+  const [matches, setMatches] = useState([]);
+  const [last, setLast] = useState({});
+  const [seen, setSeen] = useState({});               // match id -> last seen message id
+  const [chat, setChat] = useState(null);             // open chat (match row)
+  const [incoming, setIncoming] = useState(null);
   const [toastText, setToastText] = useState("");
   const roomRef = useRef(null);
   const toastTimer = useRef(null);
   const sessionId = useRef(newSessionId());
+  const chatRef = useRef(null);
+  chatRef.current = chat;
+  const uid = session?.user?.id;
 
   const toast = useCallback((msg) => {
     setToastText(msg);
@@ -60,28 +100,70 @@ function Main() {
     toastTimer.current = setTimeout(() => setToastText(""), 3500);
   }, []);
 
-  // Load saved card details and the login.
+  // ── login ──
   useEffect(() => {
-    AsyncStorage.getItem(PROFILE_KEY).then((v) => { try { if (v) setProfile((p) => ({ ...p, ...JSON.parse(v) })); } catch (e) {} });
+    AsyncStorage.getItem(SEEN_KEY).then((v) => { try { if (v) setSeen(JSON.parse(v)); } catch (e) {} });
     if (!sb) { setSession(null); return; }
     sb.auth.getSession().then(({ data }) => setSession(data.session || null));
     const { data: sub } = sb.auth.onAuthStateChange((_e, s2) => setSession(s2 || null));
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // After sign-in: check for a ban and register for notifications.
+  // ── after sign-in: ban check, profile, notifications ──
   useEffect(() => {
-    if (!session) return;
-    sb.from("banned").select("user_id").eq("user_id", session.user.id).maybeSingle().then(({ data }) => setBanned(!!data));
+    if (!uid) { setProfile(undefined); return; }
+    sb.from("banned").select("user_id").eq("user_id", uid).maybeSingle().then(({ data }) => setBanned(!!data));
+    sb.from("profiles").select("*").eq("user_id", uid).maybeSingle().then(({ data }) => setProfile(data || null));
     registerForPush();
-  }, [session?.user?.id]);
+  }, [uid]);
 
-  // Coming back to the app: catch up on what happened.
+  // ── chats ──
+  const loadChats = useCallback(async () => {
+    if (!uid) return;
+    try {
+      const ms = await listMatches(uid);
+      setMatches(ms);
+      setLast(await lastMessages(ms.map((m) => m.id)));
+    } catch (e) {}
+  }, [uid]);
+
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (st) => { if (st === "active" && roomRef.current) roomRef.current.resume(); });
-    return () => sub.remove();
-  }, []);
+    if (!uid || !profile) return;
+    loadChats();
+    const stop = watchChats(
+      (msg) => {
+        setLast((l) => ({ ...l, [msg.match_id]: msg }));
+        setIncoming(msg);
+        if (msg.from_user !== uid && chatRef.current?.id !== msg.match_id) toast("New message");
+      },
+      () => loadChats(),
+    );
+    const iv = setInterval(loadChats, 60_000); // also catches chats closing after 24 h
+    return () => { stop(); clearInterval(iv); };
+  }, [uid, !!profile, loadChats]);
 
+  function markSeen(m) {
+    const id = last[m.id]?.id;
+    if (!id) return;
+    const next = { ...seen, [m.id]: id };
+    setSeen(next);
+    AsyncStorage.setItem(SEEN_KEY, JSON.stringify(next)).catch(() => {});
+  }
+  useEffect(() => { if (chat && last[chat.id]) markSeen(chat); }, [chat?.id, last[chat?.id || 0]?.id]);
+
+  const unread = {};
+  for (const m of matches) { const l = last[m.id]; if (l && l.from_user !== uid && seen[m.id] !== l.id) unread[m.id] = true; }
+  const anyUnread = Object.keys(unread).length > 0;
+
+  // ── coming back to the app ──
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active") { if (roomRef.current) roomRef.current.resume(); loadChats(); }
+    });
+    return () => sub.remove();
+  }, [loadChats]);
+
+  // ── room ──
   const closeRoom = useCallback(async (silent) => {
     const r = roomRef.current;
     roomRef.current = null;
@@ -93,41 +175,27 @@ function Main() {
   const onEvent = useCallback((ev) => {
     const r = roomRef.current;
     const who = r?.person(ev.from)?.name || "Your match";
-    if (ev.type === "kicked") { closeRoom(true); setMode("join"); toast("Wave is open on another phone, so this one left the room."); }
-    else if (ev.type === "removed") { closeRoom(true); setMode("join"); toast("You're no longer in the room. Join again to continue."); }
+    if (ev.type === "kicked") { closeRoom(true); setVenue(null); toast("Wave is open on another phone, so this one left the room."); }
+    else if (ev.type === "removed") { closeRoom(true); setVenue(null); toast("You're no longer in the room. Check in again to continue."); }
     else if (ev.type === "omw") toast(`${who} is on the way to say hi`);
     else if (ev.type === "omw_ok") toast(`${who} said see you!`);
     else if (ev.type === "omw_no") toast(`${who} can't chat right now. Try again later.`);
     else if (ev.type === "free") toast(`${who} is free now`);
   }, [closeRoom, toast]);
 
-  async function submitCard(card) {
-    const next = { ...profile, ...card };
-    setProfile(next);
-    AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next)).catch(() => {});
-
-    if (mode === "edit" && roomRef.current) {
-      const r = roomRef.current;
-      setJoining(true);
-      try {
-        await r.updateMe({ name: next.name, about: next.about, vibes: next.vibes });
-        await r.setSelfie(selfie, next.findme);
-        setMode("room");
-      } catch (e) { toast("Couldn't save. Check your connection and try again."); }
-      setJoining(false);
-      return;
-    }
-
+  async function joinRoom(h, find) {
     setJoining(true);
     await closeRoom();
-    const r = new Room({ uid: session.user.id, code: next.code, sessionId: sessionId.current, onChange: setSnap, onEvent });
+    const r = new Room({ uid, code: h.id, sessionId: sessionId.current, onChange: setSnap, onEvent });
     roomRef.current = r;
     try {
-      await r.join({ name: next.name, about: next.about, vibes: next.vibes }, selfie, next.findme);
-      setMode("room");
+      await r.join({ name: profile.name, about: "", interests: profile.interests }, selfie, find);
+      setVenue({ id: h.id, name: h.name });
+      setSpot(null);
+      setTab("room");
     } catch (e) {
       roomRef.current = null;
-      toast(String(e?.message || "").includes("row-level") ? "This number can't join rooms." : "Couldn't join the room. Check your connection and try again.");
+      toast(String(e?.message || "").includes("row-level") ? "Check in at the venue first." : "Couldn't join the room. Check your connection and try again.");
     }
     setJoining(false);
   }
@@ -135,49 +203,102 @@ function Main() {
   async function leave() {
     await closeRoom();
     setSelfie(""); // selfies don't outlive the room
-    setMode("join");
+    setVenue(null);
+    setTab("hotspots");
+  }
+
+  // ── profile and account ──
+  async function saveProfile(p) {
+    const { error } = await sb.from("profiles").upsert({ user_id: uid, name: p.name, interests: p.interests, updated_at: new Date().toISOString() });
+    if (error) return false;
+    setProfile({ ...(profile || {}), user_id: uid, ...p });
+    if (roomRef.current) roomRef.current.updateMe({ name: p.name, interests: p.interests }).catch(() => {});
+    if (profile) toast("Saved.");
+    return true;
   }
 
   async function signOut() {
     await closeRoom();
     await forgetPushToken();
     await sb.auth.signOut();
-    setSelfie(""); setMode("join"); setBanned(false);
+    setSelfie(""); setVenue(null); setBanned(false); setMatches([]); setChat(null); setTab("hotspots");
   }
 
   async function deleteAccount() {
     await closeRoom();
     const { error } = await sb.rpc("delete_me");
     if (error) { toast("Couldn't delete your account. Try again, or email us."); return; }
-    await AsyncStorage.removeItem(PROFILE_KEY).catch(() => {});
+    await AsyncStorage.multiRemove([SEEN_KEY, "wave.profile"]).catch(() => {});
     await sb.auth.signOut();
-    setProfile({ code: "", name: "", about: "", vibes: ["Chat"], findme: "" });
-    setSelfie(""); setMode("join");
+    setSelfie(""); setVenue(null); setMatches([]); setChat(null); setTab("hotspots");
     toast("Your account is deleted.");
   }
 
-  let body;
+  // ── screens ──
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      {renderScreen()}
+      <Toast text={toastText} />
+    </View>
+  );
+
+  function renderScreen() {
   if (!isConfigured) {
-    body = <Message title="Almost ready" body="This copy of Wave isn't connected to its server yet. Add the Supabase details to src/config.js and build again." />;
-  } else if (session === undefined) {
-    body = <View style={[s.center, { backgroundColor: t.bg }]}><ActivityIndicator color={t.accent} size="large" /></View>;
-  } else if (!session) {
-    body = <SignIn />;
-  } else if (banned) {
-    body = <Message title="This number can't use Wave" body="It was blocked after reports from other people. If you think this is a mistake, contact the event host." action={<Btn kind="ghost" title="Sign out" onPress={signOut} />} />;
-  } else if (mode === "room" && roomRef.current && snap) {
-    body = <RoomScreen room={roomRef.current} snap={snap} profile={profile} selfie={selfie} toast={toast}
-      onEdit={() => setMode("edit")} onLeave={leave} />;
+    return <Message title="Almost ready" body="This copy of Wave isn't connected to its server yet. Add the Supabase details to src/config.js and build again." />;
+  }
+  if (session === undefined || (session && profile === undefined)) {
+    return <View style={[s.center, { backgroundColor: t.bg }]}><ActivityIndicator color={t.accent} size="large" /></View>;
+  }
+  if (!session) return <SignIn />;
+  if (banned) {
+    return <Message title="This number can't use Wave" body="It was blocked after reports from other people. If you think this is a mistake, contact us." action={<Btn kind="ghost" title="Sign out" onPress={signOut} />} />;
+  }
+  if (!profile) return <Profile onboarding profile={null} onSave={saveProfile} onSignOut={signOut} onDeleteAccount={deleteAccount} />;
+
+  if (chat) {
+    const other = otherId(chat, uid);
+    const inSameRoom = venue && chat.venue_id === venue.id && snap;
+    return (
+      <ChatScreen uid={uid} match={matches.find((m) => m.id === chat.id) || chat} myInterests={profile.interests}
+        selfie={inSameRoom ? snap.selfies?.[other]?.photo : null} find={inSameRoom ? snap.selfies?.[other]?.find : null}
+        incoming={incoming} toast={toast} onChanged={loadChats} onBack={() => setChat(null)} />
+    );
+  }
+
+  let body;
+  if (tab === "hotspots") {
+    body = spot
+      ? <HotspotDetail spot={spot} profile={profile} selfie={selfie} setSelfie={setSelfie} toast={toast} joining={joining}
+          inThisRoom={venue?.id === spot.id} onGoToRoom={() => { setSpot(null); setTab("room"); }}
+          onBack={() => setSpot(null)} onJoin={joinRoom} />
+      : <Hotspots onOpen={setSpot} currentVenue={venue?.id} />;
+  } else if (tab === "room") {
+    body = roomRef.current && snap
+      ? <RoomScreen room={roomRef.current} snap={snap} profile={profile} venueName={venue?.name} selfie={selfie} toast={toast}
+          onLeave={leave} onOpenChat={setChat} />
+      : <Message title="You're not in a room yet" body="Pick a hotspot, go there, and check in when you arrive. Then you'll see who's open to meeting people."
+          action={<Btn title="See hotspots" onPress={() => setTab("hotspots")} />} />;
+  } else if (tab === "chats") {
+    body = <Chats uid={uid} matches={matches} last={last} unread={unread} onOpen={setChat} onRefresh={loadChats} />;
   } else {
-    body = <Join key={mode} profile={profile} selfie={selfie} setSelfie={setSelfie} editing={mode === "edit" && !!roomRef.current}
-      onSubmit={submitCard} onSignOut={signOut} onDeleteAccount={deleteAccount} joining={joining} />;
+    body = <Profile key={profile.updated_at || "p"} profile={profile} onSave={saveProfile} onSignOut={signOut} onDeleteAccount={deleteAccount} />;
   }
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <View style={{ flex: 1 }}>{body}</View>
+      <TabBar tab={tab} setTab={(k) => { setTab(k); if (k !== "hotspots") setSpot(null); }} badge={anyUnread} inRoom={!!venue} />
+    </View>
+  );
+  }
+}
+
+function Root() {
+  const t = useTheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
       <StatusBar style={t.dark ? "light" : "dark"} />
-      {body}
-      <Toast text={toastText} />
+      <Main />
     </View>
   );
 }
@@ -185,13 +306,16 @@ function Main() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Main />
+      <Root />
     </SafeAreaProvider>
   );
 }
 
 const s = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  toastWrap: { position: "absolute", left: 16, right: 16, bottom: 40, alignItems: "center" },
+  toastWrap: { position: "absolute", left: 16, right: 16, bottom: 96, alignItems: "center" },
   toast: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 12, maxWidth: 520 },
+  tabs: { flexDirection: "row", borderTopWidth: 1, paddingTop: 8 },
+  tab: { flex: 1, alignItems: "center", gap: 2, minHeight: 48, justifyContent: "center" },
+  badge: { position: "absolute", top: -2, right: -8, width: 10, height: 10, borderRadius: 5, borderWidth: 2 },
 });

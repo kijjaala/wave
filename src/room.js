@@ -1,6 +1,7 @@
-// Live room logic. Room state lives in Supabase tables (see supabase/setup.sql),
-// so people stay listed while their phone is locked, and the server decides who
-// can see whose selfie (only mutual matches).
+// Live room logic for one venue ("hotspot"). You can only join after checking in
+// there (location or the venue's QR code; see supabase/setup.sql). Room state lives
+// in Supabase tables, so people stay listed while their phone is locked, and the
+// server decides who can see whose selfie (only mutual matches).
 
 import { sb } from "./supabase";
 import { notify } from "./push";
@@ -18,8 +19,10 @@ export function newSessionId() {
 }
 
 export class Room {
+  // `code` is the venue id.
   constructor({ uid, code, sessionId, onChange, onEvent }) {
     Object.assign(this, { uid, code, sessionId, onChange, onEvent });
+    this.matchByUser = {};     // other user's id -> open match row (for "Message")
     this.members = [];        // other people's cards
     this.me = null;           // my own row
     this.wavesOut = new Set(); // ids I waved at
@@ -43,7 +46,7 @@ export class Room {
     const now = new Date().toISOString();
     const { error } = await sb.from("members").upsert({
       room: this.code, user_id: this.uid, session_id: this.sessionId,
-      name: card.name, about: card.about, vibes: card.vibes, status: "open",
+      name: card.name, about: card.about || "", interests: card.interests || [], status: "open",
       chatting: false, chatting_since: null, full_matches: false, joined_at: now, last_seen: now,
     });
     if (error) throw error;
@@ -99,10 +102,11 @@ export class Room {
 
   async refresh() {
     if (this.closed) return;
-    const [m, w, s] = await Promise.all([
+    const [m, w, s, mt] = await Promise.all([
       sb.from("members").select("*").eq("room", this.code),
       sb.from("waves").select("from_user,to_user").eq("room", this.code),
       sb.from("selfies").select("user_id,photo,find").eq("room", this.code),
+      sb.from("matches").select("*").is("ended_at", null).or(`user_a.eq.${this.uid},user_b.eq.${this.uid}`),
     ]);
     if (this.closed || m.error) return;
 
@@ -117,6 +121,8 @@ export class Room {
     this.wavesIn = new Set((w.data || []).filter((x) => x.to_user === this.uid).map((x) => x.from_user));
     this.selfies = {};
     for (const x of s.data || []) this.selfies[x.user_id] = { photo: x.photo, find: x.find };
+    this.matchByUser = {};
+    for (const x of mt.data || []) this.matchByUser[x.user_a === this.uid ? x.user_b : x.user_a] = x;
 
     // Keep my "3 matches" flag current so others see "not taking new waves".
     const full = this.matchIds().length >= MAX_MATCHES;
@@ -145,7 +151,7 @@ export class Room {
     return {
       me: this.me, connected: this.connected, members: this.members,
       wavesOut: this.wavesOut, wavesIn: this.wavesIn, selfies: this.selfies,
-      outgoing: this.outgoing, incoming: this.incoming,
+      outgoing: this.outgoing, incoming: this.incoming, matchByUser: this.matchByUser,
       matchCount: this.matchIds().length,
     };
   }
@@ -167,6 +173,17 @@ export class Room {
     delete this.outgoing[id];
     this.emit();
     this.soon();
+  }
+
+  // Unmatch: ends the chat for both of you and takes back your wave.
+  async unmatch(id) {
+    const m = this.matchByUser[id];
+    if (m) {
+      const { error } = await sb.rpc("end_match", { p_match: m.id });
+      if (error) throw error;
+      delete this.matchByUser[id];
+    }
+    await this.unwave(id);
   }
 
   async block(id) {

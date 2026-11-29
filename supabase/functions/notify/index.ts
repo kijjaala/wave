@@ -15,6 +15,7 @@ const MESSAGES: Record<string, { title: string; body: string }> = {
   omw_ok: { title: "They said see you!", body: "Your match is ready to say hi." },
   omw_no: { title: "Not right now", body: "Your match can't chat right now. Try again a bit later." },
   free:   { title: "Your match is free now", body: "They've finished their conversation. Open Wave to say hi." },
+  message: { title: "New message", body: "Your match sent you a message on Wave." },
 };
 
 const json = (status: number, body: unknown) =>
@@ -42,6 +43,14 @@ Deno.serve(async (req) => {
   } else if (type === "match") {
     const { data } = await admin.rpc("is_mutual", { r: room, a: user.id, b: to });
     real = data === true;
+  } else if (type === "message") {
+    // `room` carries the match id for messages.
+    const { data: m } = await admin.from("matches").select("user_a,user_b").eq("id", Number(room)).maybeSingle();
+    if (m && [m.user_a, m.user_b].includes(user.id) && [m.user_a, m.user_b].includes(to)) {
+      const { data } = await admin.from("messages").select("id").eq("match_id", Number(room)).eq("from_user", user.id)
+        .gte("created_at", since).limit(1);
+      real = !!data?.length;
+    }
   } else {
     const { data } = await admin.from("pings").select("id").eq("room", room).eq("from_user", user.id).eq("to_user", to)
       .eq("kind", type).gte("created_at", since).limit(1);
@@ -50,6 +59,7 @@ Deno.serve(async (req) => {
   if (!real) return json(403, { error: "Nothing to notify about" });
 
   // Rate limits: one push per person-pair per 20 seconds, 60 per sender per hour.
+  // (A burst of chat messages becomes one notification.)
   const { count: pairCount } = await admin.from("push_log").select("id", { count: "exact", head: true })
     .eq("from_user", user.id).eq("to_user", to).gte("created_at", new Date(Date.now() - 20_000).toISOString());
   const { count: hourCount } = await admin.from("push_log").select("id", { count: "exact", head: true })

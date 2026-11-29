@@ -1,6 +1,6 @@
 # Wave: iOS and Android app
 
-See who else at the venue is up for meeting someone, wave, and when it's mutual, see each other's selfie and where to find them.
+See which hotspots are busy tonight, go there, check in, and see who else is up for meeting someone. Wave, and when it's mutual, see each other's selfie, where to find them, conversation starters from shared interests, and a chat.
 
 Built with React Native and Expo (one codebase for iPhone and Android) on a Supabase backend. Apps are built in Expo's cloud, so you don't need a Mac.
 
@@ -29,6 +29,7 @@ Built with React Native and Expo (one codebase for iPhone and Android) on a Supa
 5. On the same page, under **Test phone numbers and OTPs**, add friends' numbers with a fixed code (e.g. `256772123456=123456`). They can sign in without any message being sent. Also add one for the Apple and Google reviewers.
 6. **Edge Functions → Deploy a new function**: name it `notify` and paste `supabase/functions/notify/index.ts`.
 7. **Project Settings → API**: copy the **Project URL** and **anon public key** into `src/config.js`.
+8. **Add your hotspots** (see "Adding venues" below). The Hotspots tab is empty until you do.
 
 ### 2. Expo (cloud builds and push notifications)
 1. Create a free account at **expo.dev**.
@@ -52,18 +53,53 @@ Both stores need: privacy policy URL, support contact, screenshots, description,
 
 ---
 
+## Adding venues (hotspots)
+
+Only you add venues, so private homes can never become hotspots. In Supabase **SQL Editor**:
+
+```sql
+insert into public.venues (id, name, kind, area, lat, lng)
+values ('skyline-rooftop', 'Skyline Rooftop', 'bar', 'Kololo', 0.3301, 32.5903);
+```
+
+- `id`: short, lowercase, dashes only. It appears in the venue's QR code.
+- `kind`: `bar`, `club`, `restaurant`, `lounge` or `other`.
+- `lat`, `lng`: in Google Maps, long-press the venue and copy the two numbers.
+- Check-in by location works within 150 m. For a big venue, add `radius_m` (up to 1000).
+
+**QR code for the venue.** People who can't check in by location scan this instead. Get the link:
+
+```sql
+select 'wave://checkin/' || venue_id || '/' || qr_code from public.venue_secrets where venue_id = 'skyline-rooftop';
+```
+
+Turn that link into a QR code with any free QR generator, and print it for tables and the bar. If a photo of it gets shared around, make a new one:
+
+```sql
+update public.venue_secrets set qr_code = substr(md5(random()::text), 1, 16) where venue_id = 'skyline-rooftop';
+```
+
+**For testing at home:** add a venue at your own location, so "I'm here" works from your sofa. Delete it before launch: `delete from public.venues where id = 'my-test-venue';`
+
+---
+
 ## How it works
 
 - **Login:** phone number plus a 6-digit code over WhatsApp, or SMS as backup. One account per number. Numbers are never shown to other people.
+- **Profile:** a name and 3–7 interests from a fixed list, picked once and editable in the Profile tab.
+- **Hotspots tab:** approved venues with how many people are there and how many are open to meet, plus what they're into. Under 5 people shows as "A few" so nobody can be singled out. No names or faces before you arrive. Counts include people seen in the last 30 minutes.
+- **Check-in:** "I'm here" checks your location against the venue (within its radius). The venue's QR code is the backup. Only checked-in people can join a room, and the server enforces this. A check-in lasts 6 hours.
 - **One phone at a time:** joining on a second phone moves the first one out of the room.
 - **Rooms:** cards are stored in the database while you're there, so you stay listed when your phone locks. You disappear when you leave, or 3 hours after you were last active.
-- **Public card:** name, one line, what you're up for. No photo, no location.
-- **Mutual wave:** the server releases the selfie and the "where I am" note only to people with a mutual wave. This is enforced by database rules, not by the app.
+- **Public card:** name and interests, with the ones you share highlighted. No photo, no location.
+- **Mutual wave:** the server releases the selfie and the "where I am" note only to people with a mutual wave. This is enforced by database rules, not by the app. The match screen suggests conversation starters from shared interests.
+- **Chat:** opens with every match, in the Chats tab. It closes 24 hours after the match unless both tap **Keep in touch**. Text only, and links are blocked until both keep in touch (the server enforces this too). Report, block or unmatch from the chat. Unmatching or blocking ends the chat for both.
+- **Chat storage:** messages are stored so the Wave team can read a chat when it's reported. Closed chats are deleted after 7 days. Reported chats are kept up to 12 months, even if the reported person deletes their account.
 - **Selfie:** taken live with the front camera. There's no gallery option. It's deleted when you leave.
 - **On my way:** tell a match you're coming over. They answer "See you" or "Not right now". While someone is chatting, their other matches see that and wait. "I'm free again" lets them know. "Chatting" clears itself after 20 minutes.
 - **Limit:** up to 3 matches at a time. After that you're "not taking new waves" until you unmatch someone.
-- **Safety:** block or report from any card, and "Not them" on matches. A banned number can't join rooms.
-- **Notifications:** for waves, matches, "On my way", replies and "free again". The texts never include names, so nothing personal shows on a lock screen.
+- **Safety:** block or report from any card or chat, and "Not them" on matches. A ban follows the phone number, so a banned person can't come back with a new account on the same number.
+- **Notifications:** for waves, matches, messages, "On my way", replies and "free again". The texts never include names or message content, so nothing personal shows on a lock screen.
 - **Account deletion:** in the app, under Account. Apple requires this.
 
 ## Moderation
@@ -74,12 +110,18 @@ In Supabase **SQL Editor**:
 select reported, count(*) as reports, array_agg(distinct reason) as reasons, max(created_at) as latest
 from public.reports group by reported order by reports desc;
 
--- Ban someone (and remove them from rooms now)
-insert into public.banned (user_id, reason) values ('PASTE-ID', 'misleading note');
+-- Read a reported chat (REPORT-ID from the list of reports: select * from public.reports order by created_at desc)
+select created_at, from_user, body from public.messages
+where match_id = (select match_id from public.reports where id = REPORT-ID) order by created_at;
+
+-- Ban someone (and remove them from rooms now). The ban also covers their phone number.
+insert into public.banned (user_id, reason) values ('PASTE-ID', 'harassment');
 delete from public.members where user_id = 'PASTE-ID';
 ```
 
 ## Known limits
 - The 3-match limit is enforced by the app, not the server.
+- Location can be faked on some phones. The QR code is the stronger check. For venues where that matters, a host can ask people to scan.
+- Chat is text only for now. Photos aren't built yet. Links unlock with Keep in touch.
 - Notifications need the Expo project link, which the first build creates. Builds made before that won't receive them.
 - Phone numbers are stored, so Uganda's Data Protection and Privacy Act applies. Register with the Personal Data Protection Office before a public launch.

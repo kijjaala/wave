@@ -6,18 +6,22 @@ import { useTheme } from "../theme";
 import { Btn, FONT } from "../ui";
 import { slug } from "../room";
 
-// Accepts a plain room code, or any link with ?room=code or #code.
-export function roomFromScan(text) {
+// Venue QR codes hold a check-in link: wave://checkin/<venue>/<code>
+// (an https link ending in /checkin/<venue>/<code>, or ?venue=&code=, also works).
+export function checkinFromScan(text) {
   const raw = String(text || "").trim();
+  const m = raw.match(/checkin\/([a-z0-9-]{1,32})\/([a-z0-9]{6,64})/i);
+  if (m) return { venue: m[1].toLowerCase(), code: m[2] };
   try {
     const u = new URL(raw);
-    return slug(u.searchParams.get("room") || u.hash.slice(1) || u.pathname.split("/").filter(Boolean).pop());
-  } catch (e) {
-    return slug(raw);
-  }
+    const venue = slug(u.searchParams.get("venue") || ""), code = u.searchParams.get("code") || "";
+    if (venue && code) return { venue, code };
+  } catch (e) {}
+  return null;
 }
 
-export default function QrScanner({ visible, onClose, onCode }) {
+// onCheckin({ venue, code }) is called with the first valid Wave code seen.
+export default function QrScanner({ visible, onClose, onCheckin, title = "Scan the venue's code" }) {
   const t = useTheme();
   const [perm, requestPerm] = useCameraPermissions();
   const done = useRef(false);
@@ -25,7 +29,7 @@ export default function QrScanner({ visible, onClose, onCode }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={() => { done.current = false; }}>
       <SafeAreaView style={[s.wrap, { backgroundColor: t.bg }]}>
-        <Text style={[s.title, { color: t.ink }]}>Scan the venue's code</Text>
+        <Text style={[s.title, { color: t.ink }]}>{title}</Text>
         <Text style={{ color: t.muted, fontSize: 15, textAlign: "center" }}>Look for a Wave QR code on the table, the bar or the door.</Text>
         {!perm ? <ActivityIndicator color={t.accent} /> : !perm.granted ? (
           <View style={{ gap: 12, width: "100%" }}>
@@ -40,10 +44,10 @@ export default function QrScanner({ visible, onClose, onCode }) {
               barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
               onBarcodeScanned={({ data }) => {
                 if (done.current) return;
-                const code = roomFromScan(data);
-                if (!code) return;
+                const hit = checkinFromScan(data);
+                if (!hit) return;
                 done.current = true;
-                onCode(code);
+                onCheckin(hit);
                 onClose();
               }}
             />
