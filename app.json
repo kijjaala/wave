@@ -14,7 +14,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Wave uses your front camera for tonight's selfie, which only your matches see, and your back camera to scan a venue's QR code.",
         "ITSAppUsesNonExemptEncryption": false,
-        "NSLocationWhenInUseUsageDescription": "Wave checks that you're at the venue when you tap \"I'm here\". Your location is only used for that check and is never shown to anyone."
+        "NSLocationWhenInUseUsageDescription": "Wave checks that you're at the venue when you tap \"I'm here\". Your location is only used for that check and is never shown to anyone.",
+        "NSContactsUsageDescription": "Wave checks your contacts for friends who are already on Wave. Numbers are turned into codes on your phone, compared once, and never stored."
       }
     },
     "android": {
@@ -26,11 +27,13 @@
       "permissions": [
         "CAMERA",
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "READ_CONTACTS"
       ],
       "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.RECORD_AUDIO",
-        "android.permission.ACCESS_BACKGROUND_LOCATION"
+        "android.permission.WRITE_CONTACTS"
       ]
     },
     "plugins": [
@@ -55,6 +58,12 @@
           "locationWhenInUsePermission": "Wave checks that you're at the venue when you tap \"I'm here\". Your location is only used for that check and is never shown to anyone.",
           "isAndroidBackgroundLocationEnabled": false,
           "isIosBackgroundLocationEnabled": false
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Wave checks your contacts for friends who are already on Wave. Numbers are turned into codes on your phone, compared once, and never stored."
         }
       ]
     ],

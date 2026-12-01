@@ -17,6 +17,9 @@ import HotspotDetail from "./src/screens/HotspotDetail";
 import RoomScreen from "./src/screens/RoomScreen";
 import Chats from "./src/screens/Chats";
 import ChatScreen from "./src/screens/ChatScreen";
+import FriendsScreen from "./src/screens/FriendsScreen";
+import VisibilityScreen from "./src/screens/VisibilityScreen";
+import { loadFriends } from "./src/friends";
 import Screen from "./src/screens/Screen";
 
 const SEEN_KEY = "wave.chatSeen";
@@ -77,6 +80,8 @@ function Main() {
   const [profile, setProfile] = useState(undefined); // undefined = loading, null = needs setup
   const [tab, setTab] = useState("hotspots");
   const [spot, setSpot] = useState(null);             // hotspot being viewed
+  const [sub, setSub] = useState(null);               // "friends" | "visibility" over the current tab
+  const [friends, setFriends] = useState([]);
   const [venue, setVenue] = useState(null);           // { id, name } of the room I'm in
   const [selfie, setSelfie] = useState("");
   const [snap, setSnap] = useState(null);
@@ -127,6 +132,32 @@ function Main() {
     } catch (e) {}
   }, [uid]);
 
+  const refreshFriends = useCallback(async () => {
+    if (!uid) return;
+    try { setFriends(await loadFriends()); } catch (e) {}
+  }, [uid]);
+
+  async function updateProfile(patch) {
+    const { error } = await sb.from("profiles").update(patch).eq("user_id", uid);
+    if (error) return false;
+    setProfile((p) => ({ ...p, ...patch }));
+    refreshFriends();
+    return true;
+  }
+
+  async function reloadProfileAndFriends() {
+    const { data } = await sb.from("profiles").select("*").eq("user_id", uid).maybeSingle();
+    if (data) setProfile(data);
+    await refreshFriends();
+  }
+
+  useEffect(() => {
+    if (!uid || !profile) return;
+    refreshFriends();
+    const iv = setInterval(refreshFriends, 60_000);
+    return () => clearInterval(iv);
+  }, [uid, !!profile, refreshFriends]);
+
   useEffect(() => {
     if (!uid || !profile) return;
     loadChats();
@@ -158,10 +189,10 @@ function Main() {
   // ── coming back to the app ──
   useEffect(() => {
     const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active") { if (roomRef.current) roomRef.current.resume(); loadChats(); }
+      if (st === "active") { if (roomRef.current) roomRef.current.resume(); loadChats(); refreshFriends(); }
     });
     return () => sub.remove();
-  }, [loadChats]);
+  }, [loadChats, refreshFriends]);
 
   // ── room ──
   const closeRoom = useCallback(async (silent) => {
@@ -221,7 +252,7 @@ function Main() {
     await closeRoom();
     await forgetPushToken();
     await sb.auth.signOut();
-    setSelfie(""); setVenue(null); setBanned(false); setMatches([]); setChat(null); setTab("hotspots");
+    setSelfie(""); setVenue(null); setBanned(false); setMatches([]); setChat(null); setFriends([]); setSub(null); setTab("hotspots");
   }
 
   async function deleteAccount() {
@@ -266,28 +297,35 @@ function Main() {
   }
 
   let body;
-  if (tab === "hotspots") {
+  if (sub === "friends") {
+    body = <FriendsScreen uid={uid} profile={profile} friends={friends} currentVenue={venue?.id} toast={toast}
+      onBack={() => setSub(null)} onOpenVisibility={() => setSub("visibility")} onChanged={reloadProfileAndFriends} />;
+  } else if (sub === "visibility") {
+    body = <VisibilityScreen uid={uid} profile={profile} friends={friends} toast={toast} onSave={updateProfile}
+      onBack={() => setSub("friends")} onOpenFriends={() => setSub("friends")} />;
+  } else if (tab === "hotspots") {
     body = spot
       ? <HotspotDetail spot={spot} profile={profile} selfie={selfie} setSelfie={setSelfie} toast={toast} joining={joining}
           inThisRoom={venue?.id === spot.id} onGoToRoom={() => { setSpot(null); setTab("room"); }}
           onBack={() => setSpot(null)} onJoin={joinRoom} />
-      : <Hotspots onOpen={setSpot} currentVenue={venue?.id} />;
+      : <Hotspots onOpen={setSpot} currentVenue={venue?.id} friends={friends} onOpenFriends={() => setSub("friends")} />;
   } else if (tab === "room") {
     body = roomRef.current && snap
-      ? <RoomScreen room={roomRef.current} snap={snap} profile={profile} venueName={venue?.name} selfie={selfie} toast={toast}
+      ? <RoomScreen room={roomRef.current} snap={snap} profile={profile} venueName={venue?.name} venueId={venue?.id} friends={friends} selfie={selfie} toast={toast}
           onLeave={leave} onOpenChat={setChat} />
       : <Message title="You're not in a room yet" body="Pick a hotspot, go there, and check in when you arrive. Then you'll see who's open to meeting people."
           action={<Btn title="See hotspots" onPress={() => setTab("hotspots")} />} />;
   } else if (tab === "chats") {
     body = <Chats uid={uid} matches={matches} last={last} unread={unread} onOpen={setChat} onRefresh={loadChats} />;
   } else {
-    body = <Profile key={profile.updated_at || "p"} profile={profile} onSave={saveProfile} onSignOut={signOut} onDeleteAccount={deleteAccount} />;
+    body = <Profile key={profile.updated_at || "p"} profile={profile} onSave={saveProfile} onSignOut={signOut} onDeleteAccount={deleteAccount}
+      onOpenFriends={() => setSub("friends")} />;
   }
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ flex: 1 }}>{body}</View>
-      <TabBar tab={tab} setTab={(k) => { setTab(k); if (k !== "hotspots") setSpot(null); }} badge={anyUnread} inRoom={!!venue} />
+      <TabBar tab={tab} setTab={(k) => { setTab(k); setSub(null); if (k !== "hotspots") setSpot(null); }} badge={anyUnread} inRoom={!!venue} />
     </View>
   );
   }

@@ -11,4 +11,7 @@ export const PRIVACY_URL = "https://example.com/wave/privacy";
 export const TERMS_URL = "https://example.com/wave/terms";
 export const SUPPORT_EMAIL = "support@example.com";
 
+// Link sent when someone taps "Invite friends to Wave" (your app store or website page).
+export const INVITE_URL = "https://example.com/wave";
+
 export const isConfigured = !/YOUR_/.test(SUPABASE_URL + SUPABASE_ANON_KEY);

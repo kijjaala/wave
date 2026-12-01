@@ -7,7 +7,7 @@ import { PRIVACY_URL, SUPPORT_EMAIL } from "../config";
 import Screen from "./Screen";
 
 // First-time setup (name + interests) and the Profile tab.
-export default function Profile({ profile, onSave, onboarding, onSignOut, onDeleteAccount }) {
+export default function Profile({ profile, onSave, onboarding, onSignOut, onDeleteAccount, onOpenFriends }) {
   const t = useTheme();
   const [name, setName] = useState(profile?.name || "");
   const [picked, setPicked] = useState(profile?.interests || []);
@@ -66,6 +66,13 @@ export default function Profile({ profile, onSave, onboarding, onSignOut, onDele
         <ErrorText>{err}</ErrorText>
         <Btn title={onboarding ? "See tonight's hotspots" : "Save"} onPress={save} busy={busy} />
       </View>
+
+      {!onboarding && onOpenFriends ? (
+        <View style={[s.account, { borderTopColor: t.line }]}>
+          <Text style={{ color: t.muted, fontSize: 15, fontWeight: "600" }}>Friends</Text>
+          <Btn kind="ghost" title="Friends and who can see where I am" onPress={onOpenFriends} />
+        </View>
+      ) : null}
 
       <View style={[s.account, { borderTopColor: t.line }]}>
         <Text style={{ color: t.muted, fontSize: 15, fontWeight: "600" }}>Account</Text>

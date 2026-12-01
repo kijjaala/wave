@@ -14,7 +14,11 @@ function ago(ts) {
 }
 const nameOf = (p) => (p?.name || "Someone").slice(0, 24);
 
-export default function RoomScreen({ room, snap, profile, venueName, selfie, onLeave, onOpenChat, toast }) {
+export default function RoomScreen({ room, snap, profile, venueName, venueId, selfie, onLeave, onOpenChat, toast, friends = [] }) {
+  // Friends who share their location with me and are in this room.
+  const friendsHere = friends.filter((f) => f.venue_id && f.venue_id === venueId && !f.hidden_by_me);
+  const friendIds = new Set(friendsHere.map((f) => f.user_id));
+  const [bannerOff, setBannerOff] = useState(false);
   const t = useTheme();
   const [where, setWhere] = useState(profile.findme || "");
   const [refreshing, setRefreshing] = useState(false);
@@ -73,7 +77,7 @@ export default function RoomScreen({ room, snap, profile, venueName, selfie, onL
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View style={[s.dot, { backgroundColor: snap.connected ? t.ok : t.muted }]} />
           <Text style={{ color: t.muted, fontSize: 13 }}>
-            {snap.connected ? `${others.length + 1} here · ${visible.length} open to meet` : "Connecting…"}
+            {snap.connected ? `${others.length + 1} here · ${visible.length} open to meet` + (friendsHere.length ? ` · ${friendsHere.length} friend${friendsHere.length === 1 ? "" : "s"}` : "") : "Connecting…"}
           </Text>
         </View>
       </View>
@@ -128,6 +132,17 @@ export default function RoomScreen({ room, snap, profile, venueName, selfie, onL
         );
       })}
 
+      {friendsHere.length && !bannerOff ? (
+        <View style={[s.friendBanner, { backgroundColor: t.dark ? "#1d3527" : "#e3f1e8" }]}>
+          <Text style={{ color: t.ok, fontWeight: "800", fontSize: 15, flex: 1 }}>
+            {friendsHere.length === 1 ? `${friendsHere[0].name} is here too` : `${friendsHere.map((f) => f.name).slice(0, 3).join(", ")} are here too`}
+          </Text>
+          <Pressable onPress={() => setBannerOff(true)} accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10}>
+            <Text style={{ color: t.ok, fontSize: 18, fontWeight: "700" }}>×</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* People */}
       <View style={{ gap: 12 }}>
         {!sorted.length ? (
@@ -156,6 +171,11 @@ export default function RoomScreen({ room, snap, profile, venueName, selfie, onL
                   <Text style={[s.name, { color: t.ink }]}>{name}</Text>
                   <Text style={{ color: t.muted, fontSize: 13 }}>{p.chatting ? "chatting right now" : ago(p.joined_at)}</Text>
                 </View>
+                {friendIds.has(id) ? (
+                  <View style={[s.friendBadge, { backgroundColor: t.dark ? "#1d3527" : "#e3f1e8" }]}>
+                    <Text style={{ color: t.ok, fontSize: 12, fontWeight: "700" }}>Friend</Text>
+                  </View>
+                ) : null}
                 {match ? <Badge title="Mutual" /> : theyWaved ? <Badge title="Waved at you" /> : null}
                 <Pressable onPress={() => moreMenu(p)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`More options for ${name}`}>
                   <Text style={{ color: t.muted, fontSize: 22, paddingHorizontal: 4 }}>⋯</Text>
@@ -250,6 +270,8 @@ const s = StyleSheet.create({
   name: { fontSize: 19, fontWeight: "700" },
   tags: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   shared: { borderRadius: 999, paddingVertical: 3, paddingHorizontal: 10 },
+  friendBanner: { borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 },
+  friendBadge: { borderRadius: 999, paddingVertical: 3, paddingHorizontal: 10 },
   reveal: { borderRadius: 14, padding: 12, flexDirection: "row", gap: 12, alignItems: "flex-start" },
   face: { width: 112, height: 112, borderRadius: 16 },
   small: { fontSize: 11, fontWeight: "700", letterSpacing: 0.8 },

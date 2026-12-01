@@ -94,6 +94,9 @@ update public.venue_secrets set qr_code = substr(md5(random()::text), 1, 16) whe
 - **Public card:** name and interests, with the ones you share highlighted. No photo, no location.
 - **Mutual wave:** the server releases the selfie and the "where I am" note only to people with a mutual wave. This is enforced by database rules, not by the app. The match screen suggests conversation starters from shared interests.
 - **Chat:** opens with every match, in the Chats tab. It closes 24 hours after the match unless both tap **Keep in touch**. Text only, and links are blocked until both keep in touch (the server enforces this too). Report, block or unmatch from the chat. Unmatching or blocking ends the chat for both.
+- **Friends:** with permission, Wave checks the phone's contacts for people already on Wave. Numbers are turned into SHA-256 codes on the phone. The server keeps only the links to Wave users and discards everything else. Two people are friends only if each has saved the other's number and both turned on "Show friends I'm on Wave" (off by default).
+- **Who sees where you are:** Nobody (default), All my friends, or Only friends I pick. Friends see the venue only, never an exact location. "Go invisible tonight" hides you from all friends until 6 am. You can hide from specific friends, and they aren't told: to them you look like you're not sharing. Being "Hidden" in a room also hides you from friends. To make sure someone never sees you in a room at all, block them.
+- **Friends on screen:** "Friends out tonight" and "Joel is here" on the Hotspots tab, a Friends screen (button on Hotspots, or in Profile), and a "Friend" badge plus a "your friend is here too" banner in the room.
 - **Chat storage:** messages are stored so the Wave team can read a chat when it's reported. Closed chats are deleted after 7 days. Reported chats are kept up to 12 months, even if the reported person deletes their account.
 - **Selfie:** taken live with the front camera. There's no gallery option. It's deleted when you leave.
 - **On my way:** tell a match you're coming over. They answer "See you" or "Not right now". While someone is chatting, their other matches see that and wait. "I'm free again" lets them know. "Chatting" clears itself after 20 minutes.
@@ -122,6 +125,8 @@ delete from public.members where user_id = 'PASTE-ID';
 ## Known limits
 - The 3-match limit is enforced by the app, not the server.
 - Location can be faked on some phones. The QR code is the stronger check. For venues where that matters, a host can ask people to scan.
+- Friends who've changed phone number won't match until they sign in to Wave with the new number.
+- Hashing phone numbers hides them in transit, but phone numbers are guessable, so treat the hashes as personal data too. They're never stored.
 - Chat is text only for now. Photos aren't built yet. Links unlock with Keep in touch.
 - Notifications need the Expo project link, which the first build creates. Builds made before that won't receive them.
 - Phone numbers are stored, so Uganda's Data Protection and Privacy Act applies. Register with the Personal Data Protection Office before a public launch.

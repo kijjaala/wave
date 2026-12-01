@@ -510,6 +510,133 @@ drop policy if exists push_own on public.push_tokens;
 create policy push_own on public.push_tokens for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+-- ── Friends ───────────────────────────────────────────────────────────
+-- Friends come from phone contacts. The app sends SHA-256 hashes of the numbers in
+-- the person's contacts; the server keeps only the links to people who are on Wave
+-- and throws the rest away. Two people are friends only if each has saved the
+-- other's number, and both have turned on "Show friends I'm on Wave".
+-- A friend sees which venue you're at only if you share with them (all friends,
+-- or friends you pick), you haven't hidden from them, you're not invisible
+-- tonight, and you're "Open" in that room.
+
+do $$ begin
+  create schema if not exists extensions;
+  create extension if not exists pgcrypto with schema extensions;
+exception when others then raise notice 'pgcrypto: %', sqlerrm;
+end $$;
+
+alter table public.profiles add column if not exists discoverable boolean not null default false;
+alter table public.profiles add column if not exists share_mode text not null default 'nobody'
+  check (share_mode in ('nobody','all','picked'));
+alter table public.profiles add column if not exists ghost_until timestamptz;
+alter table public.profiles add column if not exists phone_hash text;
+alter table public.profiles add column if not exists contacts_synced_at timestamptz;
+create index if not exists profiles_phone_hash_idx on public.profiles (phone_hash);
+
+-- Fill in the phone hash from the sign-in number (the app can't set it).
+create or replace function public.profile_phone_hash() returns trigger
+language plpgsql security definer set search_path = public, auth, extensions as $$
+begin
+  new.phone_hash := (select encode(extensions.digest(regexp_replace(u.phone, '\D', '', 'g'), 'sha256'), 'hex')
+                     from auth.users u where u.id = new.user_id and u.phone is not null);
+  return new;
+end $$;
+drop trigger if exists profile_phone_hash on public.profiles;
+create trigger profile_phone_hash before insert or update of user_id on public.profiles
+  for each row execute function public.profile_phone_hash();
+
+create table if not exists public.contact_links (
+  owner       uuid not null references auth.users(id) on delete cascade,
+  contact     uuid not null references auth.users(id) on delete cascade,
+  primary key (owner, contact)
+);
+
+create table if not exists public.friend_hidden (
+  owner       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  hidden      uuid not null references auth.users(id) on delete cascade,
+  primary key (owner, hidden)
+);
+
+create table if not exists public.share_picked (
+  owner       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  friend      uuid not null references auth.users(id) on delete cascade,
+  primary key (owner, friend)
+);
+
+alter table public.contact_links enable row level security;  -- no policies: only server functions
+alter table public.friend_hidden enable row level security;
+alter table public.share_picked  enable row level security;
+
+drop policy if exists friend_hidden_own on public.friend_hidden;
+create policy friend_hidden_own on public.friend_hidden for all to authenticated
+  using (owner = auth.uid()) with check (owner = auth.uid() and hidden <> auth.uid());
+drop policy if exists share_picked_own on public.share_picked;
+create policy share_picked_own on public.share_picked for all to authenticated
+  using (owner = auth.uid()) with check (owner = auth.uid() and friend <> auth.uid());
+
+create or replace function public.are_friends(a uuid, b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select a <> b
+     and exists (select 1 from contact_links where owner = a and contact = b)
+     and exists (select 1 from contact_links where owner = b and contact = a)
+     and exists (select 1 from profiles where user_id = a and discoverable)
+     and exists (select 1 from profiles where user_id = b and discoverable)
+     and not is_blocked_between(a, b)
+     and not is_banned(a) and not is_banned(b)
+$$;
+
+-- Replace my contact links with the Wave users found among these hashes. Returns my friend count.
+create or replace function public.sync_contacts(p_hashes text[]) returns integer
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); n integer;
+begin
+  if me is null then return 0; end if;
+  p_hashes := p_hashes[1:5000];
+  delete from contact_links where owner = me;
+  insert into contact_links (owner, contact)
+    select me, p.user_id from profiles p
+    where p.phone_hash = any (p_hashes) and p.user_id <> me
+    on conflict do nothing;
+  update profiles set contacts_synced_at = now() where user_id = me;
+  select count(*) into n from contact_links c where c.owner = me and are_friends(me, c.contact);
+  return n;
+end $$;
+
+-- My friends, and the venue each one is at if they share it with me.
+-- "Not out" and "not sharing with you" look the same, so hiding is never revealed.
+create or replace function public.my_friends()
+returns table (user_id uuid, name text, venue_id text, venue_name text, here_since timestamptz, hidden_by_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.user_id, p.name,
+         case when vis.ok then m.room end,
+         case when vis.ok then v.name end,
+         case when vis.ok then m.joined_at end,
+         exists (select 1 from friend_hidden h where h.owner = auth.uid() and h.hidden = p.user_id)
+  from contact_links c
+  join profiles p on p.user_id = c.contact
+  left join lateral (
+    select mm.room, mm.joined_at from members mm
+    where mm.user_id = p.user_id and mm.status = 'open' and mm.last_seen > now() - interval '30 minutes'
+    order by mm.last_seen desc limit 1
+  ) m on true
+  left join venues v on v.id = m.room
+  cross join lateral (select (
+      m.room is not null
+      and (p.share_mode = 'all'
+           or (p.share_mode = 'picked' and exists (select 1 from share_picked sp where sp.owner = p.user_id and sp.friend = auth.uid())))
+      and (p.ghost_until is null or p.ghost_until < now())
+      and not exists (select 1 from friend_hidden h2 where h2.owner = p.user_id and h2.hidden = auth.uid())
+    ) as ok) vis
+  where c.owner = auth.uid() and are_friends(auth.uid(), p.user_id)
+  order by (case when vis.ok then 0 else 1 end), p.name
+$$;
+
+revoke all on function public.sync_contacts(text[]) from public, anon;
+revoke all on function public.my_friends() from public, anon;
+revoke all on function public.are_friends(uuid, uuid) from public, anon;
+grant execute on function public.sync_contacts(text[]) to authenticated;
+grant execute on function public.my_friends() to authenticated;
+
 -- ── Live updates ────────────────────────────────────────────────────────
 
 do $$

@@ -15,6 +15,8 @@
 | Your location, only when you tap "I'm here" | To check you're at the venue before you can see who's in the room | Not stored. We keep only that you checked in at that venue, for 6 hours |
 | Tonight's selfie and "where I am" note | Shown only to people you have a mutual wave with, so they can find you | Deleted when you leave the room, or 3 hours after you were last active |
 | Waves and "on my way" messages | To show who waved and to match people | Deleted within 12 hours |
+| Your contacts, only if you tap "Find my friends" | To find friends who are already on Wave | The numbers are turned into codes on your phone and compared once. We keep only the link to friends who are on Wave, never your address book |
+| Your friend settings (who can see which venue you're at, people you've hidden from) | To show friends where you are only if you choose to | Until you change them or delete your account |
 | Matches and chat messages | So you and your match can chat, and so we can review a chat if it's reported | Chats close 24 hours after the match unless you both choose Keep in touch. Closed chats are deleted after 7 days. If someone reports a chat, the Wave team can read it, and we keep it up to [12 months] for safety review, even if an account is deleted |
 | Reports, blocks and bans | To keep people safe and act on bad behaviour | Reports are kept up to [12 months] for safety review. Bans are kept with the phone number, even if the account is deleted, so a banned person can't sign up again |
 | Notification token | To send you notifications about waves and matches | Until you sign out or delete your account |
@@ -23,6 +25,7 @@ We only use your phone's location when you tap "I'm here" at a venue, and we nev
 
 ## Who we share it with
 - **Supabase** (database and sign-in), **Twilio** (sends your sign-in code by WhatsApp or SMS) and **Expo** (delivers notifications). They process data only to provide these services.
+- **Your friends on Wave** (people who have your number saved, and whose number you have saved) can see that you're on Wave only if you turn that on. They can see which venue you're at only if you choose to share it with them, and never your exact location.
 - **Other Wave users** see your card only when they're checked in at the same venue. Your selfie and note go only to mutual matches, and your messages only to the person you're chatting with. Your phone number is never shown to anyone.
 - **The Wave team** reads a chat only when someone reports it.
 - **Authorities**, when the law requires it.
